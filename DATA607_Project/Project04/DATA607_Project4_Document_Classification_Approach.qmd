@@ -1,0 +1,45 @@
+---
+title: "P4: Document Classification"
+subtitle: "DATA 607 — Approach"
+author: "Andre Thomson"
+format: html
+---
+
+## Project question
+
+Can the subject and body of an email tell me whether it is spam? In IT support, I’ve seen how easy it is to miss an important message when it goes to the wrong place. I want to see how much spam the model can catch and how often it would flag a legitimate email by mistake.
+
+## Data and preparation
+
+I used the two supplied archives from the [Apache SpamAssassin public corpus](https://spamassassin.apache.org/old/publiccorpus/). Each email is one document. I used the archive’s folder to label each email as spam or ham, which means legitimate email.
+
+| Archive | Label | Email records before cleaning | Email records after deduplication |
+|---|---|---:|---:|
+| `20021010_easy_ham.tar.bz2` | Ham | 2,551 | 2,408 |
+| `20021010_spam.tar.bz2` | Spam | 500 | 470 |
+| **Total** | | **3,051** | **2,878** |
+
+I read the messages directly from the compressed archives using Python’s `tarfile` and email parser. One entry in the spam archive did not parse as a message, so I left it out of the email counts. I used the subject and body and excluded attachments, routing headers, and any existing spam-filter headers. I preferred plain text and extracted visible text from HTML when plain text was unavailable.
+
+Before splitting the data, I standardized case and whitespace and removed 173 repeated subject-and-body records. I found no identical normalized records with conflicting labels. I also checked for repeat bodies separately, since the same message can appear under different subjects.
+
+## Training and testing
+
+I used a fixed seed of 620 and a stratified group split to set aside **576 emails** for the final test. Messages with identical nonempty normalized bodies stayed in the same group. This kept those copies from appearing in both training and test. The test set contained **482 ham and 94 spam** messages. I used the other **2,302 emails** for training and model selection.
+
+I compared multinomial Naive Bayes and logistic regression using five-fold grouped cross-validation on the training data. I also used an always-ham classifier as a baseline. For both trained models, I used TF-IDF to represent individual words and two-word phrases. The vectorizer fits inside each training fold, so messages outside that fold cannot influence the vocabulary or word weights. I selected the model with the higher average spam F1, then refit it on the training set for the held-out evaluation.
+
+## How I evaluate the model
+
+About 84% of the emails are ham, so accuracy by itself can make a filter look better than it is. I report accuracy alongside spam precision, recall, and F1. I also use a confusion matrix to show how much spam slipped through and how many legitimate emails were incorrectly flagged. The second number matters to me because an email can be important even if some of its wording looks like spam.
+
+As a stress check, I also ran the selected model with the subject removed, using the same split and model settings. That let me see whether the score depended heavily on subject lines. I’d interpret both runs in the context of this historical sample. The ham files come from the easier subset, and grouping exact normalized bodies can still leave similar templates across splits.
+
+## Source
+
+[Apache SpamAssassin public corpus and dataset notes](https://spamassassin.apache.org/old/publiccorpus/readme.html)
+
+## AI assistance
+I used OpenAI ChatGPT to help review and shorten the wording in this Approach.
+
+
