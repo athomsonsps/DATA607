@@ -1,0 +1,149 @@
+---
+title: "AI and Autonomous Systems in U.S. Defense Funding"
+subtitle: "DATA 607 Final Project Codebase"
+author: "Andre Thomson"
+format:
+  html:
+    embed-resources: true
+    theme: none
+    toc: true
+execute:
+  warning: false
+  message: false
+---
+
+## Research question
+
+Where do AI, drones, and autonomous systems appear in the DoD's FY2026 Low-Cost Weapons mandatory funding request, and which recipients appear in FY2025 DoD prime contract transactions that match the phrase “artificial intelligence”?
+
+I used SIPRI for background on total military spending, with CBO for other federal spending and the outlook. The project's own calculations use the DoD mandatory funding overview and USAspending.
+
+## Approach used
+
+I used a descriptive analysis to answer where AI, autonomy, and unmanned systems show up in the public funding records I selected. I treated budget requests and contract obligations as separate measures because they cover different fiscal years and answer different parts of the question.
+
+1. **Acquire the data.** I transcribed the 15 detail rows from Section 20005 of the FY2026 DoD mandatory funding overview into a CSV. For contracts, I used the USAspending recipient API, with DoD as the awarding agency, FY2025 action dates, prime contract award codes, and the search phrase “artificial intelligence.” I bundled the saved recipient results and query settings so the analysis can run offline.
+2. **Prepare and check the inputs.** In R, I reconciled the 15 budget rows to the published $4.893 billion section total, checked the recipient IDs for duplicates, and kept zero and negative obligation totals. For the background charts, I reshaped the SIPRI workbook from one column per year into a long table and used CBO figures separately as federal budget context.
+3. **Calculate the results.** I computed the share of the section under two rules: lines that name AI, autonomy, or unmanned systems, and a narrower rule that keeps only lines that explicitly name AI or autonomy. For contracts, I summed the signed recipient totals, ranked recipients, and divided the top ten's total by the net amount across all 203 recipients.
+4. **Explain and verify.** I used charts to show the budget lines, recipient rankings, and concentration. I checked two award descriptions to illustrate what the records say about the work. Those examples provide context for the findings and do not establish which systems are in use.
+
+## How I prepared the data
+
+I checked the 15 detail lines in Section 20005 against the published $4.893 billion request. I selected a line when its description explicitly mentioned artificial intelligence, AI, autonomous, or unmanned systems. Each line enters the subtotal once. One of the five selected lines describes unmanned aircraft and does not explicitly identify AI. I kept it because drones are part of my question, coded it separately in the input file, and report the total with and without it. The script stops if the text rule and the coded columns disagree.
+
+For contracts I used the USAspending recipient endpoint with transaction-level aggregation, a DoD awarding-agency filter, prime contract codes A–D, and action dates from October 1, 2024 through September 30, 2025. The keyword was “artificial intelligence.” The saved snapshot has all three result pages. The API sums signed transaction obligations by recipient. In R, I checked recipient IDs and summed all returned recipient amounts. A negative recipient total is the net result for that recipient. It is distinct from a count of individual deobligation actions.
+
+```{r}
+#| label: run-analysis
+source("analyze.R")
+```
+
+## Background: other countries, other federal spending, and the outlook
+
+My professor asked me to use SIPRI for background on total military spending. This section gives that context. None of these dollars are added to the Section 20005 or USAspending totals, because the years, sources, and definitions differ. SIPRI uses calendar years and a broad definition of military spending. CBO uses federal fiscal years, and its defense discretionary category is narrower.
+
+```{r}
+#| label: run-background
+#| results: hide
+source("analyze_background.R")
+top10_tbl <- top10 |>
+  transmute(Country = if_else(sipri_estimate, paste0(country, "*"), country),
+            `Spending 2025 (USD billions)` = round(usd_m_2025 / 1000, 1),
+            `Share of GDP` = sprintf("%.1f%%", 100 * share_gdp_2025),
+            `Share of government spending` = sprintf("%.1f%%", 100 * share_govt_2025),
+            `Per person (USD)` = formatC(round(usd_per_capita_2025), big.mark = ",", format = "d"))
+```
+
+**Where Section 20005 sits.** DoD requested $961.6 billion for FY2026: $848.3 billion discretionary and $113.3 billion mandatory. Section 20005 is `r sprintf("%.1f%%", 100 * bg$section20005_share_of_mandatory)` of the mandatory request and `r sprintf("%.1f%%", 100 * bg$section20005_share_of_dod_request)` of the DoD request.
+
+![](results/fy2026_request_nesting.png){fig-alt="The $961.6 billion DoD FY2026 request splits into $848.3 billion discretionary and $113.3 billion mandatory; Section 20005 is $4.893 billion of the mandatory request."}
+
+**Other countries.** In 2025 the U.S. spent `r sprintf("$%.0f billion", bg$us_usd_b_2025)`, more than the next `r bg$us_exceeds_next_n` countries combined (`r sprintf("$%.0f billion", bg$next_n_combined_usd_b)`). As a share of GDP it was `r sprintf("%.1f%%", 100 * bg$us_share_gdp_2025)`, which ranks `r bg$us_rank_share_gdp_top10`th among the ten largest spenders. Military spending was `r sprintf("%.1f%%", 100 * bg$us_share_govt_2025)` of U.S. government spending and about `r sprintf("$%s", formatC(round(bg$us_usd_per_capita_2025), big.mark = ",", format = "d"))` per person.
+
+```{r}
+knitr::kable(top10_tbl, caption = "Ten largest military spenders in 2025. * SIPRI estimate. Source: SIPRI, April 2026.")
+```
+
+![](results/bg_share_gdp_top10.png){fig-alt="Military spending as a share of GDP in 2025 for the ten largest spenders; the United States is 3.1 percent, above the 2.5 percent world average and below Russia, Saudi Arabia and Ukraine."}
+
+**Other federal spending.** In FY2025 defense discretionary outlays were $893 billion, `r sprintf("%.1f%%", 100 * bg$cbo_defense_share_of_outlays_fy2025)` of federal outlays. Net interest was `r sprintf("$%.0f billion", bg$cbo_interest_minus_defense_usd_b)` larger than defense, and major health care programs and Social Security were each roughly twice as large.
+
+![](results/bg_federal_outlays_fy2025.png){fig-alt="FY2025 federal outlays by category: health care $1,819 billion, Social Security $1,575 billion, nondefense discretionary $980 billion, net interest $970 billion, defense discretionary $893 billion, other mandatory $773 billion."}
+
+**Trend and expected spending.** SIPRI's U.S. series peaked at `r sprintf("%.1f%%", 100 * bg$us_share_gdp_peak_2000_2025)` of GDP in `r bg$us_peak_year` and was `r sprintf("%.1f%%", 100 * bg$us_share_gdp_2025)` in 2025. CBO's February 2026 baseline projects defense discretionary outlays at 2.8% of GDP in FY2026, falling to 2.4% in FY2036. The FY2026 request is budget authority; CBO's projection is outlays, so the two measure different things.
+
+![](results/bg_us_share_gdp_trend.png){fig-alt="U.S. military spending as a share of GDP from SIPRI, 2000 to 2025, peaking at 4.9 percent in 2010, with CBO defense discretionary outlays projected to fall from 2.9 percent in 2025 to 2.4 percent in 2036."}
+
+### Why is the U.S. total so large?
+
+Published analysts give different explanations, and I'm presenting both sides rather than taking one.
+
+Reasons often given for the size of the budget:
+
+- **Size of the economy.** The dollar total is the largest, but the share of GDP is lower than Russia's, Saudi Arabia's, or Ukraine's (SIPRI data above).
+- **Global commitments.** The U.S. keeps forces and logistics to meet commitments in several regions at once ([Heritage Foundation](https://www.heritage.org/defense/report/putting-defense-spending-context-simple-comparisons-are-inadequate); [Defense One](https://www.defenseone.com/ideas/2020/01/why-does-us-spend-so-much-defense/162657/)).
+- **Personnel costs.** Pay and benefits for an all-volunteer force are close to half of defense spending, while conscription lowers personnel costs in some other countries ([Econofact](https://econofact.org/u-s-defense-spending-in-historical-and-international-context)).
+- **Overseas basing.** About 750 overseas facilities cost about $55 billion in 2021, though basing some units at home could cost more ([Econofact](https://econofact.org/u-s-defense-spending-in-historical-and-international-context)).
+
+Critiques often raised:
+
+- **Scale compared with others.** U.S. spending exceeds the next six countries combined ([Peter G. Peterson Foundation](https://www.pgpf.org/article/the-united-states-spends-more-on-defense-than-the-next-9-countries-combined/); SIPRI data above).
+- **Accountability.** DoD failed its eighth consecutive financial audit for FY2025, with 26 material weaknesses ([DoD FY2025 Agency Financial Report](https://comptroller.war.gov/Portals/45/Documents/afr/fy2025/DoD_FY25_Agency_Financial_Report.pdf)), and GAO has listed DoD financial management as high risk since 1995 ([GAO-26-109115](https://files.gao.gov/assets/gao-26-109115.pdf)).
+- **Contracting costs.** Contractor employees can cost two to three times as much as federal employees doing the same work ([Peter G. Peterson Foundation](https://www.pgpf.org/finding-solutions/national-security)).
+- **Fiscal trade-offs.** In FY2025 net interest ($970 billion) was larger than defense discretionary outlays ($893 billion) (CBO data above).
+
+These arguments are context for the AI question. They are not results of my analysis.
+
+## FY2026 requested mandatory funding
+
+The five selected lines total **`r sprintf("$%.3f billion", summary$selected_request_usd_m / 1000)`**, or **`r sprintf("%.1f%%", 100 * summary$selected_share)`** of the Low-Cost Weapons section. The biggest selected line was Cyber Command AI at $500 million. The section share uses the $4.893 billion Section 20005 request as its denominator. Without the unmanned aircraft line, the four lines that name AI or autonomy total **`r sprintf("$%.3f billion", summary$ai_autonomy_only_usd_m / 1000)`**, or **`r sprintf("%.1f%%", 100 * summary$ai_autonomy_only_share)`** of the section.
+
+![](results/budget_selected.png){fig-alt="Five selected line items, ranging from $120 million to $500 million. Four name AI or autonomy; the $120 million unmanned aircraft line does not state AI."}
+
+![](results/budget_section.png){fig-alt="Five selected lines total $1.374 billion. Other lines in Section 20005 total $3.519 billion."}
+
+### Technique I added: testing the selection rule
+
+One challenge was deciding how to handle the unmanned aircraft line. It names unmanned aircraft but does not explicitly name AI or autonomy. I used a **sensitivity analysis** to see how the result changes under two definitions. Including all five named lines gives **28.1%** of Section 20005. Using only the four lines that explicitly name AI or autonomy gives **25.6%**. The difference is about **2.5 percentage points**. Reporting both makes it clear how much the broader definition affects the result.
+
+## FY2025 net contract obligations
+
+The keyword search returned **`r summary$recipients` recipients** with **`r sprintf("$%.1f million", summary$net_obligations_usd / 1e6)`** in net obligations. The total includes `r summary$positive_recipients` positive, `r summary$zero_recipients` zero, and `r summary$negative_recipients` negative recipient totals. The negative totals add up to only `r sprintf("−$%.2f", abs(summary$negative_recipient_total_usd))`, so they barely change the net. The top ten account for `r sprintf("%.1f%%", 100 * summary$top10_share_of_net)` of net obligations across all returned recipients.
+
+![](results/contracts_top10.png){fig-alt="The ten largest recipients in the keyword results, led by ECS Federal and Two Six Labs."}
+
+![](results/contracts_distribution.png){fig-alt="Net obligations for the top ten recipients and the other 193 recipients are close to evenly split."}
+
+## What two award descriptions say
+
+I checked two public FY2025 awards to see what work was described. ECS Federal's award covers AI and machine-learning models. Leisnoi's award covers data, analytics, and AI support. Neither description identifies a device platform. These two examples illustrate scope and are separate from the recipient totals.
+
+```{r}
+examples <- read_csv("data/fy2025_award_description_examples.csv", show_col_types = FALSE)
+knitr::kable(examples[c("award_id", "recipient", "technology_category", "platform")])
+```
+
+Sources: [ECS Federal, W911QX25C0002](https://www.highergov.com/contract/W911QX25C0002/) and [Leisnoi, HQ003425CE092](https://www.war.gov/News/Contracts/Contract/Article/4299985/contracts-for-sep-10-2025/).
+
+The separate transaction script is included for a future USAspending prime-contract CSV export. I tested it with synthetic fixtures in `tests/` (made-up rows, not USAspending data). The figures above use the saved recipient snapshot.
+
+## Limits
+
+The contract search can miss work described with different terms, and an award description can cover multiple activities. Keyword matches can also include awards where AI is a small part of the description; one returned recipient, for example, is a construction company. The budget source is one section of the FY2026 mandatory request. These two fiscal years, source populations, and measures answer different parts of the question. The SIPRI and CBO background uses other definitions again, so it is shown separately and never combined with the project totals. I did not combine their dollars or use them to estimate a trend or a department-wide AI total. This report reproduces the saved recipient snapshot. It does not independently reconstruct individual transactions from a raw export.
+
+## Sources
+
+- [DoD FY2026 Mandatory Funding Overview, Section 20005, page 12](https://comptroller.defense.gov/Portals/45/Documents/defbudget/FY2026/DoD_FY2026_Mandatory_Funding_Overview.pdf#page=12)
+- [USAspending Analyst’s Guide](https://www.usaspending.gov/federal-spending-guide) and [recipient endpoint documentation](https://github.com/fedspendingtransparency/usaspending-api/blob/master/usaspending_api/api_contracts/contracts/v2/search/spending_by_category/recipient.md)
+- [SIPRI Military Expenditure Database](https://www.sipri.org/databases/milex), April 2026 release (`data/raw/SIPRI-Milex-data-1949-2025_v1.2.xlsx`), and [SIPRI Fact Sheet, April 2026](https://www.sipri.org/sites/default/files/2026-04/2604_milex_2025.pdf)
+- [CBO, The Budget and Economic Outlook: 2026 to 2036](https://www.cbo.gov/publication/61882) and [By the Numbers](https://www.cbo.gov/system/files/2026-02/61882-By-the-Numbers.pdf)
+- [DoD FY2026 Budget Request overview](https://comptroller.defense.gov/Portals/45/Documents/defbudget/FY2026/FY2026_Budget_Request.pdf)
+
+## Graphing references
+
+- [The R Graph Gallery](https://r-graph-gallery.com/)
+- [R CHARTS](https://r-charts.com/)
+
+## References
+
+**RPub** https://rpubs.com/AndreT/1482312

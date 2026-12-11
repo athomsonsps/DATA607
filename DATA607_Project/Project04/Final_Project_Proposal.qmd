@@ -1,0 +1,19 @@
+---
+title: "AI and Autonomous Systems in U.S. Defense Funding"
+subtitle: "DATA 607 Final Project Proposal"
+author: "Andre Thomson"
+format:
+  html:
+    embed-resources: true
+    theme: none
+---
+
+## Proposal
+
+My research question is where AI, drones, and autonomous systems show up in public U.S. defense funding records. I narrowed my question to the Low-Cost Weapons section of the DoD's FY2026 mandatory funding request and FY2025 DoD prime contract transactions that USAspending returns for the phrase “artificial intelligence.” I picked these sources because the way a program is described matters when I try to find it in the records. I will use R to check the request amounts against the published section total and mark lines that explicitly mention AI, autonomy, or unmanned systems. On the contract side, I will use the amounts that USAspending sums by recipient for transactions awarded by DoD from October 1, 2024 through September 30, 2025. I will include negative adjustments in net obligations. My charts will show FY2026 requested mandatory funding and FY2025 net contract obligations separately. I will use SIPRI for background on overall military spending. This approach gives me a way to compare entries within each source. The results will depend on the section I selected and the words used in the public records.
+
+## Sources
+
+- [DoD FY2026 Mandatory Funding Overview, Section 20005, page 12](https://comptroller.defense.gov/Portals/45/Documents/defbudget/FY2026/DoD_FY2026_Mandatory_Funding_Overview.pdf#page=12)
+- [USAspending Analyst’s Guide to Federal Spending Data](https://www.usaspending.gov/federal-spending-guide)
+- [SIPRI Military Expenditure Database](https://www.sipri.org/databases/milex)
