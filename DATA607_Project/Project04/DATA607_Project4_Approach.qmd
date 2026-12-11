@@ -1,0 +1,27 @@
+---
+title: "Project 4: Document Classification"
+subtitle: "DATA 607 — Approach"
+author: "Andre Thomson"
+format:
+  html:
+    theme: none
+    embed-resources: true
+---
+
+## Approach
+
+In IT support, I’ve seen how easy it is to miss an important email when it lands in the wrong folder. That got me thinking about how well a spam filter could work using just the subject line and message body. I wanted to see how much spam it would catch and how often it would flag a legitimate email by mistake.
+
+I used two October 2002 archives from the [Apache SpamAssassin public corpus](https://spamassassin.apache.org/old/publiccorpus/). The emails were already sorted into folders for spam and legitimate mail, which the dataset calls ham. I removed duplicates before splitting the data. If two emails had the same body after cleaning, I kept them together so the model wouldn’t train on one copy and get tested on the other.
+
+I used TF-IDF to turn the email text into features and compared Naive Bayes and logistic regression using spam F1 on the training data. Then I tested the better model on the emails I’d set aside. Since most of the emails were legitimate, I also checked how well I’d do by calling every email ham. That gave me a starting point for comparing how much spam got through and how many legitimate emails were flagged.
+
+## Setup
+
+Each email is one document. I used `20021010_easy_ham.tar.bz2` for legitimate email and `20021010_spam.tar.bz2` for spam. The script reads both archives from `data/` and writes the output tables to `results/`. To reproduce the run, install the recorded versions with `python -m pip install -r requirements.txt`, then run `python render_report.py` from the Code Base folder.
+
+The versions matter. With the same seed, a newer scikit-learn release split the emails differently, so I used scikit-learn 1.7.1 for the results in the Code Base. The first Python chunk in the Code Base checks the setup. It stops with a clear message if a package or either data archive is missing and warns if a different scikit-learn version is loaded.
+
+## AI assistance
+
+I used [ChatGPT](https://chatgpt.com/) to help review the Python code and shorten the wording in this Approach.
