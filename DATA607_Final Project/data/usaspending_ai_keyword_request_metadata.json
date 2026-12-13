@@ -1,0 +1,27 @@
+{
+  "endpoint": "https://api.usaspending.gov/api/v2/search/spending_by_category/recipient/",
+  "retrieval_date": "2026-11-19",
+  "filters": {
+    "time_period": [
+      {
+        "start_date": "2024-10-01",
+        "end_date": "2025-09-30"
+      }
+    ],
+    "agencies": [
+      {
+        "type": "awarding",
+        "tier": "toptier",
+        "name": "Department of Defense"
+      }
+    ],
+    "award_type_codes": ["A", "B", "C", "D"],
+    "keywords": [
+      "artificial intelligence"
+    ]
+  },
+  "spending_level": "transactions",
+  "page_limit": 100,
+  "pages_retrieved": 3,
+  "recipients_retrieved": 203
+}

@@ -1,0 +1,8 @@
+series,fiscal_year,measure,value,unit,source,source_url
+CBO baseline,2025,Defense discretionary outlays,2.9,percent of GDP (actual),CBO The Budget and Economic Outlook: 2026 to 2036 (February 2026),https://www.cbo.gov/system/files/2026-02/61882-By-the-Numbers.pdf
+CBO baseline,2026,Defense discretionary outlays,2.8,percent of GDP (projected),CBO The Budget and Economic Outlook: 2026 to 2036 (February 2026),https://www.cbo.gov/system/files/2026-02/61882-By-the-Numbers.pdf
+CBO baseline,2027,Defense discretionary outlays,2.7,percent of GDP (projected),CBO The Budget and Economic Outlook: 2026 to 2036 (February 2026),https://www.cbo.gov/system/files/2026-02/61882-By-the-Numbers.pdf
+CBO baseline,2036,Defense discretionary outlays,2.4,percent of GDP (projected),CBO The Budget and Economic Outlook: 2026 to 2036 (February 2026),https://www.cbo.gov/system/files/2026-02/61882-By-the-Numbers.pdf
+DoD FY2026 request,2026,DoD discretionary request,848.3,USD billions (budget authority),DoD FY2026 Budget Request overview (June 2025),https://comptroller.defense.gov/Portals/45/Documents/defbudget/FY2026/FY2026_Budget_Request.pdf
+DoD FY2026 request,2026,DoD mandatory request (reconciliation),113.3,USD billions (budget authority),DoD FY2026 Mandatory Funding Overview,https://comptroller.defense.gov/Portals/45/Documents/defbudget/FY2026/DoD_FY2026_Mandatory_Funding_Overview.pdf
+DoD FY2026 request,2026,DoD total request,961.6,USD billions (budget authority),DoD FY2026 Budget Request overview (June 2025),https://comptroller.defense.gov/Portals/45/Documents/defbudget/FY2026/FY2026_Budget_Request.pdf
