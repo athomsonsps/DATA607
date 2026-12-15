@@ -1,0 +1,48 @@
+---
+title: "DATA 607 Final Project: Approach"
+subtitle: "When Older Memory Costs More: DDR4 and DDR5 Price Inversions"
+author: "Andre Thomson"
+format:
+  html:
+    toc: true
+    embed-resources: true
+    theme: none
+    css: styles.css
+---
+
+## Question
+
+I am studying when DDR4 retail memory became as expensive as or more expensive than DDR5 and whether the timing is consistent with reduced legacy-memory supply. I changed the question from “Why is DDR4 more expensive?” because that wording assumes the price relationship is always true. The data show that the inversion occurred only in particular months.
+
+## Motivation
+
+Older computer technology is normally expected to become cheaper. DDR4 is different because many existing computers still require it even while manufacturers are moving capacity toward DDR5, server memory, and high-bandwidth memory. This creates a useful data-management question: can public price records, listing counts, a broader semiconductor index, and dated industry reports be combined into one reproducible monthly analysis?
+
+## Data plan
+
+1. **Retail memory prices:** The Stanford DAM Memory Prices CSV supplies monthly DDR4 and DDR5 price per gigabyte, the number of listings sampled, the representative product, capacity, and source information. I use the two generation-specific Keepa series from August 2024 through October 2026.
+2. **Broader price environment:** The U.S. Bureau of Labor Statistics semiconductor producer-price index is downloaded through FRED. It is monthly and joins directly to the memory data by date.
+3. **Industry events:** I created a small event table from four dated TrendForce reports about DDR4 end-of-life announcements, spot-price parity, module-price inversion, capacity shifts, and restocking.
+
+The raw Stanford and FRED files are preserved unchanged in `data/raw`. The event table is a transparent, manually curated file in `data/curated` with one source URL per row.
+
+## Planned analysis
+
+I calculate a monthly DDR4-to-DDR5 price ratio. A ratio above 1 means DDR4 cost more per gigabyte in that month. I compare the ratio with the relative number of sampled listings, mark the dated TrendForce events, and normalize the broad semiconductor index and both memory-price series to 100 at the first month so their directions can be compared without treating their units as equivalent.
+
+## Interpretation limits
+
+The Stanford series measures the cheapest observed retail price per gigabyte in each search basket, not an industry-wide average transaction price. Its listing count is a sample count, not manufacturer inventory or wafer capacity. TrendForce spot-market reports and the Stanford retail series also measure different market levels. Event timing can support a supply-transition explanation, but it cannot prove that an announcement caused a later retail price movement. The FRED index covers semiconductor manufacturing broadly and is not a DDR-specific control.
+
+## Sources
+
+- Stanford DAM. “Memory Prices.” <https://dam.stanford.edu/memory-prices.html>
+- U.S. Bureau of Labor Statistics via FRED. “Producer Price Index by Industry: Semiconductor and Related Device Manufacturing: Primary Products.” <https://fred.stlouisfed.org/series/PCU334413334413P>
+- TrendForce. “Top DRAM Suppliers Ending DDR3/DDR4 Output, Driving Price Surge.” April 30, 2025. <https://www.trendforce.com/news/2025/04/30/insights-memory-spot-price-update-top-dram-suppliers-ending-ddr3ddr4-output-driving-spot-price-surge/>
+- TrendForce. “DDR4 and DDR5 Chips Hit Price Parity in Early June.” June 11, 2025. <https://www.trendforce.com/news/2025/06/11/insights-memory-spot-price-update-ddr4-and-ddr5-chips-hit-price-parity-in-early-june-amid-soaring-hikes/>
+- TrendForce. “DDR4 Module Prices Overtake DDR5.” June 25, 2025. <https://www.trendforce.com/news/2025/06/25/insights-memory-spot-price-update-ddr4-module-prices-overtake-ddr5-tariff-fears-may-trigger-further-panic-buying/>
+- TrendForce. “Transition between DRAM Generations Drives Diverging 3Q25 Price Trends.” July 7, 2025. <https://www.trendforce.com/presscenter/news/20250707-12633.html>
+
+## AI Use
+
+- ChatGPT was used to review the plan against the course rules.

@@ -1,0 +1,494 @@
+---
+title: "DATA 607 Final Project: Code Base"
+subtitle: "When Older Memory Costs More: DDR4 and DDR5 Price Inversions"
+author: "Andre Thomson"
+format:
+  html:
+    toc: true
+    code-fold: true
+    embed-resources: true
+    theme: none
+    css: styles.css
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+## Introduction
+
+Older computer parts usually get cheaper, but in 2025 there were reports that DDR4 memory cost more than the newer DDR5. I wanted to check when that actually happened in retail prices, and whether the timing lines up with reports that manufacturers were ending DDR4 production. I combined three sources: monthly retail prices from [Stanford DAM Memory Prices](https://dam.stanford.edu/memory-prices.html), the [FRED semiconductor producer price index](https://fred.stlouisfed.org/series/PCU334413334413P), and a small table of dated TrendForce reports that I built by hand. This can show timing. It can't prove that one announcement caused a price change.
+
+## Load the three files
+
+The course asks for data that loads from a URL, so the code reads my copies of the files from GitHub. I keep the same files in `data/` as a backup. If a GitHub link can't be reached, the code uses the local copy and says so in the output.
+
+```{r}
+# Load only the packages needed to clean, join, summarize, and plot the data.
+library(dplyr)
+library(tidyr)
+library(readr)
+library(ggplot2)
+library(scales)
+library(knitr)
+
+dir.create("results", showWarnings = FALSE, recursive = TRUE)
+
+github_base <- "https://raw.githubusercontent.com/athomsonsps/DATA607/main/Final_Project/DDR_Memory/"
+memory_file <- "data/raw/stanford_memory_prices.csv"
+ppi_file <- "data/raw/fred_semiconductor_ppi.csv"
+events_file <- "data/curated/trendforce_events.csv"
+
+# Try GitHub first, then the local copy, and record which one was used.
+read_course_file <- function(path) {
+  tryCatch(
+    list(data = read_csv(paste0(github_base, path), show_col_types = FALSE), from = "GitHub URL"),
+    error = function(e) list(data = read_csv(path, show_col_types = FALSE), from = "local backup copy")
+  )
+}
+
+memory_in <- read_course_file(memory_file)
+ppi_in <- read_course_file(ppi_file)
+events_in <- read_course_file(events_file)
+
+tibble(
+  file = c(memory_file, ppi_file, events_file),
+  loaded_from = c(memory_in$from, ppi_in$from, events_in$from)
+) |>
+  kable(caption = "Where each file was loaded from")
+```
+
+## Check the source files
+
+```{r}
+memory_raw <- memory_in$data
+ppi_raw <- ppi_in$data
+events <- events_in$data |>
+  mutate(event_date = as.Date(event_date))
+
+required_memory_columns <- c(
+  "date", "category", "series", "value", "unit", "source",
+  "n_samples", "representative", "capacity_gb", "unit_price_usd",
+  "generation"
+)
+
+stopifnot(all(required_memory_columns %in% names(memory_raw)))
+stopifnot(all(c("observation_date", "PCU334413334413P") %in% names(ppi_raw)))
+stopifnot(all(c("event_date", "short_label", "event", "source_url") %in% names(events)))
+```
+
+The Stanford file contains `r nrow(memory_raw)` rows and `r ncol(memory_raw)` columns before filtering. I preserve this file unchanged and select only the two generation-specific Keepa retail series for the comparison.
+
+## Prepare the DDR4 and DDR5 monthly series
+
+```{r}
+memory_monthly <- memory_raw |>
+  filter(series %in% c("DDR4 (Keepa)", "DDR5 (Keepa)")) |>
+  transmute(
+    date = as.Date(date),
+    generation,
+    price_per_gb = value,
+    listing_count = n_samples,
+    representative,
+    capacity_gb,
+    unit_price_usd
+  ) |>
+  arrange(date, generation)
+
+generation_counts <- memory_monthly |>
+  count(generation, name = "months")
+
+duplicate_months <- memory_monthly |>
+  count(date, generation) |>
+  filter(n != 1)
+
+missing_key_values <- memory_monthly |>
+  summarize(
+    missing_dates = sum(is.na(date)),
+    missing_prices = sum(is.na(price_per_gb)),
+    missing_listing_counts = sum(is.na(listing_count))
+  )
+
+stopifnot(nrow(memory_monthly) == 54)
+stopifnot(all(generation_counts$months == 27))
+stopifnot(nrow(duplicate_months) == 0)
+stopifnot(sum(unlist(missing_key_values)) == 0)
+
+kable(generation_counts, caption = "Verified monthly observations by generation")
+```
+
+There are 27 observations for each generation, covering `r format(min(memory_monthly$date), "%B %Y")` through `r format(max(memory_monthly$date), "%B %Y")`. There are no duplicate generation-month rows and no missing dates, prices, or listing counts.
+
+## Check which products the prices come from
+
+Each monthly value is the cheapest price per GB found in a search basket, and the product behind it changes. So one month might be a laptop stick and the next a desktop kit. That matters, because a ratio between two different products is not a clean DDR4 vs DDR5 comparison. I also check for months where the price and product are exactly the same as the month before, which could mean a value was carried forward instead of observed again.
+
+```{r}
+product_checks <- memory_monthly |>
+  group_by(generation) |>
+  arrange(date, .by_group = TRUE) |>
+  mutate(
+    product_changed = representative != lag(representative),
+    exact_repeat = price_per_gb == lag(price_per_gb) & representative == lag(representative)
+  ) |>
+  ungroup()
+
+product_summary <- product_checks |>
+  group_by(generation) |>
+  summarize(
+    distinct_products = n_distinct(representative),
+    months_product_changed = sum(product_changed, na.rm = TRUE),
+    smallest_capacity_gb = min(capacity_gb),
+    largest_capacity_gb = max(capacity_gb),
+    exact_repeat_months = sum(exact_repeat, na.rm = TRUE)
+  )
+
+repeat_months <- product_checks |>
+  filter(exact_repeat) |>
+  transmute(generation, month = format(date, "%B %Y"), price_per_gb, representative)
+
+kable(product_summary, caption = "How often the product behind each price changed")
+kable(repeat_months, caption = "Months with the exact same price and product as the month before")
+```
+
+DDR4 prices came from `r product_summary$distinct_products[product_summary$generation == "DDR4"]` different products and DDR5 from `r product_summary$distinct_products[product_summary$generation == "DDR5"]`, with capacities from `r min(product_summary$smallest_capacity_gb)` GB to `r max(product_summary$largest_capacity_gb)` GB. There are `r nrow(repeat_months)` months where the value exactly repeats the month before. I keep those months, because the Stanford file doesn't say they were carried forward, but I treat them with some caution.
+
+## Join the two generations and the semiconductor index
+
+```{r}
+ppi <- ppi_raw |>
+  transmute(
+    date = as.Date(observation_date),
+    semiconductor_ppi = PCU334413334413P
+  )
+
+comparison <- memory_monthly |>
+  select(date, generation, price_per_gb, listing_count) |>
+  pivot_wider(
+    names_from = generation,
+    values_from = c(price_per_gb, listing_count),
+    names_glue = "{.value}_{generation}"
+  ) |>
+  left_join(ppi, by = "date") |>
+  mutate(
+    price_ratio = price_per_gb_DDR4 / price_per_gb_DDR5,
+    price_difference = price_per_gb_DDR4 - price_per_gb_DDR5,
+    listing_ratio = listing_count_DDR4 / listing_count_DDR5,
+    ddr4_premium = price_ratio > 1
+  ) |>
+  arrange(date)
+
+stopifnot(nrow(comparison) == 27)
+stopifnot(!any(is.na(comparison$semiconductor_ppi)))
+
+write_csv(memory_monthly, "results/cleaned_generation_prices.csv")
+write_csv(comparison, "results/monthly_ddr_comparison.csv")
+```
+
+All 54 generation-month rows matched the monthly FRED series. The `price_ratio` is the main comparison: values above 1 mean DDR4 cost more per gigabyte than DDR5.
+
+## Identify the inversion months
+
+```{r}
+inversion_months <- comparison |>
+  filter(ddr4_premium) |>
+  transmute(
+    month = format(date, "%B %Y"),
+    ddr4_usd_per_gb = round(price_per_gb_DDR4, 2),
+    ddr5_usd_per_gb = round(price_per_gb_DDR5, 2),
+    ddr4_to_ddr5_ratio = round(price_ratio, 3),
+    ddr4_listings = listing_count_DDR4,
+    ddr5_listings = listing_count_DDR5
+  )
+
+kable(inversion_months, caption = "Months when DDR4 cost more per gigabyte than DDR5")
+
+# Show which products were being compared in the inversion months.
+inversion_products <- memory_monthly |>
+  filter(date %in% comparison$date[comparison$ddr4_premium]) |>
+  transmute(month = format(date, "%B %Y"), generation, capacity_gb, representative) |>
+  arrange(match(month, inversion_months$month), generation)
+
+kable(inversion_products, caption = "Products behind the prices in the inversion months")
+```
+
+DDR4 cost more than DDR5 in `r nrow(inversion_months)` of the 27 months: `r paste(inversion_months$month, collapse = ", ")`. The largest ratio was in `r format(comparison$date[which.max(comparison$price_ratio)], "%B %Y")`, when DDR4 was `r percent(max(comparison$price_ratio) - 1, accuracy = 0.1)` more expensive per gigabyte. The product table shows these are not matched products. The DDR4 and DDR5 prices come from kits with different capacities and form factors, so part of each gap could come from the product mix and not the generation. The May 2026 gap is only `r percent(comparison$price_ratio[format(comparison$date, "%Y-%m") == "2026-05"] - 1, accuracy = 0.1)`, which is small enough that a different product pick could erase it.
+
+## Compare the price paths
+
+```{r}
+price_colors <- c("DDR4" = "#D55E00", "DDR5" = "#0072B2")
+price_shapes <- c("DDR4" = 17, "DDR5" = 16)
+price_linetypes <- c("DDR4" = "dashed", "DDR5" = "solid")
+
+price_plot <- ggplot(
+  memory_monthly,
+  aes(
+    x = date,
+    y = price_per_gb,
+    color = generation,
+    shape = generation,
+    linetype = generation
+  )
+) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2.2) +
+  scale_color_manual(values = price_colors) +
+  scale_shape_manual(values = price_shapes) +
+  scale_linetype_manual(values = price_linetypes) +
+  scale_y_continuous(labels = label_dollar()) +
+  labs(
+    title = "Monthly Retail Memory Price per Gigabyte",
+    subtitle = "Generation-specific Keepa series in the Stanford DAM dataset",
+    x = NULL,
+    y = "U.S. dollars per GB",
+    color = "Generation",
+    shape = "Generation",
+    linetype = "Generation",
+    caption = "Source: Stanford DAM Memory Prices. Each point is the cheapest observed price per GB in its search basket."
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom")
+
+ggsave(
+  "results/retail_price_per_gb.png",
+  price_plot,
+  width = 9,
+  height = 5.5,
+  dpi = 180
+)
+
+price_plot
+```
+
+The chart shows that the inversion was temporary rather than permanent. From April through August 2025, DDR4 increased by `r percent(comparison$price_per_gb_DDR4[comparison$date == as.Date("2025-08-01")] / comparison$price_per_gb_DDR4[comparison$date == as.Date("2025-04-01")] - 1, accuracy = 0.1)`, while DDR5 changed by `r percent(comparison$price_per_gb_DDR5[comparison$date == as.Date("2025-08-01")] / comparison$price_per_gb_DDR5[comparison$date == as.Date("2025-04-01")] - 1, accuracy = 0.1)`.
+
+## Place the industry events on the price ratio
+
+```{r}
+ratio_plot <- ggplot(comparison, aes(x = date, y = price_ratio)) +
+  geom_hline(yintercept = 1, color = "#333333", linetype = "dotted") +
+  geom_vline(
+    data = events,
+    aes(xintercept = event_date),
+    color = "#777777",
+    linetype = "longdash",
+    linewidth = 0.5
+  ) +
+  geom_line(color = "#0072B2", linewidth = 0.9) +
+  geom_point(
+    aes(shape = ddr4_premium),
+    color = "#0072B2",
+    fill = "white",
+    size = 2.7,
+    stroke = 1
+  ) +
+  scale_shape_manual(
+    values = c(`FALSE` = 16, `TRUE` = 17),
+    labels = c(`FALSE` = "DDR4 at or below DDR5", `TRUE` = "DDR4 above DDR5")
+  ) +
+  labs(
+    title = "DDR4-to-DDR5 Retail Price Ratio",
+    subtitle = "A ratio above 1 indicates a DDR4 price premium; vertical lines mark sourced industry events",
+    x = NULL,
+    y = "DDR4 price per GB / DDR5 price per GB",
+    shape = "Monthly result",
+    caption = "Retail data: Stanford DAM. Event dates: TrendForce. Timing is not proof of causation."
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom")
+
+ggsave(
+  "results/price_ratio_and_events.png",
+  ratio_plot,
+  width = 9,
+  height = 5.5,
+  dpi = 180
+)
+
+ratio_plot
+```
+
+The TrendForce events occurred before or during the first retail inversion. That timing is consistent with a legacy-supply transition, but the event lines do not establish a causal effect.
+
+```{r}
+events_for_display <- events |>
+  transmute(
+    date = format(event_date, "%B %d, %Y"),
+    event = event,
+    source = source_url
+  )
+
+kable(events_for_display, caption = "Sourced industry-event table")
+```
+
+## Test the listing-count proxy
+
+```{r}
+listing_long <- memory_monthly |>
+  select(date, generation, listing_count)
+
+listing_plot <- ggplot(
+  listing_long,
+  aes(
+    x = date,
+    y = listing_count,
+    color = generation,
+    shape = generation,
+    linetype = generation
+  )
+) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2.2) +
+  scale_color_manual(values = price_colors) +
+  scale_shape_manual(values = price_shapes) +
+  scale_linetype_manual(values = price_linetypes) +
+  labs(
+    title = "Listings Sampled in Each Generation Search Basket",
+    subtitle = "The count is a data-coverage measure, not manufacturer inventory",
+    x = NULL,
+    y = "Sampled listings",
+    color = "Generation",
+    shape = "Generation",
+    linetype = "Generation",
+    caption = "Source: Stanford DAM Memory Prices."
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom")
+
+ggsave(
+  "results/listing_counts.png",
+  listing_plot,
+  width = 9,
+  height = 5.5,
+  dpi = 180
+)
+
+listing_plot
+```
+
+```{r}
+listing_price_correlation <- cor(
+  log(comparison$price_ratio),
+  log(comparison$listing_ratio)
+)
+
+listing_price_correlation
+```
+
+The correlation between the log price ratio and log listing-count ratio is `r sprintf("%.2f", listing_price_correlation)`. This is a weak positive relationship, not the negative relationship expected if fewer sampled DDR4 listings consistently coincided with a larger DDR4 premium. The result does not disprove an industry shortage because sampled listings are not the same as physical inventory or production capacity.
+
+## Compare with the broader semiconductor price environment
+
+```{r}
+base_values <- comparison |>
+  slice(1) |>
+  select(price_per_gb_DDR4, price_per_gb_DDR5, semiconductor_ppi)
+
+normalized <- comparison |>
+  transmute(
+    date,
+    DDR4 = 100 * price_per_gb_DDR4 / base_values$price_per_gb_DDR4,
+    DDR5 = 100 * price_per_gb_DDR5 / base_values$price_per_gb_DDR5,
+    `Semiconductor PPI` = 100 * semiconductor_ppi / base_values$semiconductor_ppi
+  ) |>
+  pivot_longer(-date, names_to = "series", values_to = "index")
+
+normalized_plot <- ggplot(
+  normalized,
+  aes(x = date, y = index, color = series, linetype = series)
+) +
+  geom_line(linewidth = 0.9) +
+  scale_color_manual(
+    values = c(
+      "DDR4" = "#D55E00",
+      "DDR5" = "#0072B2",
+      "Semiconductor PPI" = "#000000"
+    )
+  ) +
+  scale_linetype_manual(
+    values = c(
+      "DDR4" = "dashed",
+      "DDR5" = "solid",
+      "Semiconductor PPI" = "dotdash"
+    )
+  ) +
+  labs(
+    title = "Memory Retail Prices and the Broad Semiconductor PPI",
+    subtitle = "Each series is indexed to 100 in August 2024",
+    x = NULL,
+    y = "Index (August 2024 = 100)",
+    color = "Series",
+    linetype = "Series",
+    caption = "Sources: Stanford DAM and U.S. Bureau of Labor Statistics via FRED. The series measure different markets."
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom")
+
+ggsave(
+  "results/normalized_price_comparison.png",
+  normalized_plot,
+  width = 9,
+  height = 5.5,
+  dpi = 180
+)
+
+normalized_plot
+```
+
+From April through August 2025, the broad semiconductor PPI changed by `r percent(comparison$semiconductor_ppi[comparison$date == as.Date("2025-08-01")] / comparison$semiconductor_ppi[comparison$date == as.Date("2025-04-01")] - 1, accuracy = 0.1)`. DDR4’s sharp increase during the same period was therefore not simply the direction of this broad index. The PPI is only context because it includes many semiconductor products.
+
+## Export the main results
+
+```{r}
+summary_metrics <- tibble(
+  metric = c(
+    "months_compared",
+    "ddr4_premium_months",
+    "maximum_ddr4_to_ddr5_ratio",
+    "maximum_ratio_month",
+    "ddr4_change_april_to_august_2025_percent",
+    "ddr5_change_april_to_august_2025_percent",
+    "semiconductor_ppi_change_april_to_august_2025_percent",
+    "log_price_ratio_to_log_listing_ratio_correlation"
+  ),
+  value = c(
+    nrow(comparison),
+    sum(comparison$ddr4_premium),
+    max(comparison$price_ratio),
+    format(comparison$date[which.max(comparison$price_ratio)], "%Y-%m"),
+    100 * (comparison$price_per_gb_DDR4[comparison$date == as.Date("2025-08-01")] /
+      comparison$price_per_gb_DDR4[comparison$date == as.Date("2025-04-01")] - 1),
+    100 * (comparison$price_per_gb_DDR5[comparison$date == as.Date("2025-08-01")] /
+      comparison$price_per_gb_DDR5[comparison$date == as.Date("2025-04-01")] - 1),
+    100 * (comparison$semiconductor_ppi[comparison$date == as.Date("2025-08-01")] /
+      comparison$semiconductor_ppi[comparison$date == as.Date("2025-04-01")] - 1),
+    listing_price_correlation
+  )
+)
+
+write_csv(summary_metrics, "results/summary_metrics.csv")
+write_csv(inversion_months, "results/inversion_months.csv")
+write_csv(events, "results/trendforce_events_used.csv")
+
+kable(summary_metrics, caption = "Exported project summary")
+```
+
+## Conclusions
+
+The data don't support the idea that DDR4 is generally more expensive than DDR5. DDR4 cost more per gigabyte in `r nrow(inversion_months)` of the 27 months, and the biggest gap was in August 2025. The July and August 2025 inversions came right after TrendForce reported DDR4 end-of-life plans and tight supply, so the timing is consistent with a supply transition. The May 2026 inversion is very small and doesn't line up with any event in my table.
+
+There are two big limits. First, the prices compare different products each month, so the ratio mixes the generation effect with the product mix. Second, the listing count only has a weak relationship with the price ratio (`r sprintf("%.2f", listing_price_correlation)`), and it measures sampled listings, not inventory or production. So my conclusion is narrow: there were short periods when the cheapest DDR4 cost more per GB than the cheapest DDR5, and the first one happened around a reported supply change. I can't say why from this data.
+
+If I kept going, the most useful fix would be to track one matched pair of products, for example a 16 GB desktop DDR4 kit and a 16 GB desktop DDR5 kit, so the ratio compares like with like. I would also look for a DDR4-specific supply number, such as a manufacturer's reported DDR4 output share, to replace the listing count.
+
+
+## Sources
+
+- Stanford DAM. “Memory Prices.” <https://dam.stanford.edu/memory-prices.html>
+- U.S. Bureau of Labor Statistics via FRED. “Producer Price Index by Industry: Semiconductor and Related Device Manufacturing: Primary Products.” <https://fred.stlouisfed.org/series/PCU334413334413P>
+- TrendForce event sources are listed in `data/curated/trendforce_events.csv` and in the Approach document.
+
+## AI Use
+
+- ChatGPT was used for finding sources, reviewing code, editing and text.
