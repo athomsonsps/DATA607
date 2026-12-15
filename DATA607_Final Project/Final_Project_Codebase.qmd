@@ -1,0 +1,372 @@
+---
+title: "AI and Autonomous Systems in U.S. Defense Funding"
+subtitle: "DATA 607 Final Project Codebase"
+author: "Andre Thomson"
+format:
+  html:
+    embed-resources: true
+    theme: none
+    toc: true
+execute:
+  warning: false
+  message: false
+---
+
+## Research motivation
+
+Originally, I wanted to find out how much the United States was spending on defense compared to other countries and what types of technology it was investing in. As I went deeper into the research, I found that the public records did not always provide enough detail about specific technologies. I narrowed the project to AI, autonomous systems, and unmanned systems so I could provide meaningful findings supported by the available data.
+
+## Research question
+
+How are AI, autonomous systems and unmanned systems represented in selected U.S. defense funding records, and how concentrated are the FY2025 AI-keyword contract obligations among recipients?
+
+I used SIPRI for background on total military spending, with CBO for other federal spending and the outlook. The project's own calculations use the DoD mandatory funding overview and USAspending.
+
+## Approach used
+
+I used descriptive statistics and a distribution-wide concentration measure to answer where AI, autonomy, and unmanned systems show up in the public funding records I selected. I treated budget requests and contract obligations as separate measures because they cover different fiscal years and answer different parts of the question.
+
+1. **Acquire the data.** I transcribed the 15 detail rows from Section 20005 of the FY2026 DoD mandatory funding overview into a CSV. For contracts, I used the USAspending recipient API, with DoD as the awarding agency, FY2025 action dates, prime contract award codes, and the search phrase “artificial intelligence.” I bundled the saved recipient results and query settings so the analysis can run offline.
+2. **Prepare and check the inputs.** In R, I reconciled the 15 budget rows to the published $4.893 billion section total, checked the recipient IDs for duplicates, and kept zero and negative obligation totals. For the background charts, I reshaped the SIPRI workbook from one column per year into a long table and used CBO figures separately as federal budget context.
+3. **Calculate the results.** I computed the share of the section under two rules: lines that name AI, autonomy, or unmanned systems, and a narrower rule that keeps only lines that explicitly name AI or autonomy. For contracts, I summed the signed recipient totals, ranked recipients, and divided the top ten's total by the net amount across all 203 recipients. I then calculated the Gini coefficient for positive-net recipients and checked how including zero totals changes it.
+4. **Explain and verify.** I used charts to show the budget lines, recipient rankings, and concentration. I checked two award descriptions to illustrate what the records say about the work. Those examples provide context for the findings and do not establish which systems are in use.
+
+## How I prepared the data
+
+I checked the 15 detail lines in Section 20005 against the published $4.893 billion request. I selected a line when its description explicitly mentioned artificial intelligence, AI, autonomous, or unmanned systems. Each line enters the subtotal once. One of the five selected lines describes unmanned aircraft and does not explicitly identify AI. I kept it because drones are part of my question, coded it separately in the input file, and report the total with and without it. The script stops if the text rule and the coded columns disagree.
+
+For contracts I used the USAspending recipient endpoint with transaction-level aggregation, a DoD awarding-agency filter, prime contract codes A–D, and action dates from October 1, 2024 through September 30, 2025. The keyword was “artificial intelligence.” The saved snapshot has all three result pages. The API sums signed transaction obligations by recipient. In R, I checked recipient IDs and summed all returned recipient amounts. A negative recipient total is the net result for that recipient. It is distinct from a count of individual deobligation actions.
+
+The code below is the main analysis. I left the checks and calculations visible because I want someone reading the report to see how I got the numbers, not just the charts. The separate `acquire_usaspending.R` script shows how I requested the data, and `prepare_sipri.R` shows how I reshaped the Excel workbook. I use the saved files here so the report can run without downloading them again.
+
+```{r}
+#| label: run-analysis
+# Load the packages I need for reading files, cleaning data, and making charts.
+suppressPackageStartupMessages({
+  library(readr)
+  library(dplyr)
+  library(ggplot2)
+  library(jsonlite)
+})
+
+# Read the saved files so the analysis does not depend on a live API connection.
+budget <- read_csv("data/dod_fy2026_low_cost_weapons.csv", show_col_types = FALSE)
+contracts <- read_csv("data/usaspending_fy2025_dod_ai_keyword_recipients_complete.csv",
+                      show_col_types = FALSE)
+query <- fromJSON("data/usaspending_ai_keyword_request_metadata.json")
+
+# Check the source totals and API filters before doing any calculations.
+# If a check fails, I want the script to stop rather than report the wrong numbers.
+stopifnot(
+  nrow(budget) == 15, !anyDuplicated(budget$line_item),
+  all(is.finite(budget$amount_millions)), all(budget$amount_millions >= 0),
+  sum(budget$amount_millions) == 4893,
+  identical(query$filters$time_period$start_date, "2024-10-01"),
+  identical(query$filters$time_period$end_date, "2025-09-30"),
+  identical(query$filters$agencies$type, "awarding"),
+  identical(query$filters$agencies$tier, "toptier"),
+  identical(query$filters$agencies$name, "Department of Defense"),
+  identical(sort(query$filters$award_type_codes), c("A", "B", "C", "D")),
+  identical(query$filters$keywords, "artificial intelligence"),
+  identical(query$spending_level, "transactions"),
+  nrow(contracts) == query$recipients_retrieved,
+  !anyNA(contracts$recipient_id), !anyDuplicated(contracts$recipient_id),
+  all(is.finite(contracts$obligations))
+)
+
+# Create two logical columns from the actual budget descriptions.
+# The broader rule includes unmanned systems; the narrower rule does not.
+budget <- budget |>
+  transmute(line_item, amount_millions,
+    names_ai = grepl("artificial intelligence|\\bAI\\b|autonomous",
+                     line_item, ignore.case = TRUE),
+    selected = names_ai | grepl("unmanned", line_item, ignore.case = TRUE),
+    csv_names_ai = names_ai_or_autonomy == "Yes",
+    csv_selected = names_ai_autonomy_or_unmanned == "Yes")
+# The text rule and the hand-coded columns in the CSV must agree line by line.
+stopifnot(identical(budget$names_ai, budget$csv_names_ai),
+          identical(budget$selected, budget$csv_selected))
+budget <- select(budget, line_item, amount_millions, names_ai, selected)
+
+# USAspending sums the filtered, signed transaction amounts by recipient.
+# Sum every recipient result for the net total, including zeros and negatives.
+contracts <- contracts |> arrange(desc(obligations), recipient_id)
+net <- sum(contracts$obligations)
+top10 <- head(contracts, 10)
+selected <- filter(budget, selected)
+stopifnot(nrow(selected) == 5, net > 0)
+
+# Put the results in one row so I can reuse the same numbers in the report.
+# Both budget shares use the full Section 20005 amount as the denominator.
+summary <- tibble(
+  section_request_usd_m = sum(budget$amount_millions),
+  selected_request_usd_m = sum(selected$amount_millions),
+  selected_share = sum(selected$amount_millions) / sum(budget$amount_millions),
+  ai_autonomy_only_usd_m = sum(selected$amount_millions[selected$names_ai]),
+  ai_autonomy_only_share = sum(selected$amount_millions[selected$names_ai]) /
+    sum(budget$amount_millions),
+  recipients = nrow(contracts),
+  positive_recipients = sum(contracts$obligations > 0),
+  zero_recipients = sum(contracts$obligations == 0),
+  negative_recipients = sum(contracts$obligations < 0),
+  negative_recipient_total_usd = sum(contracts$obligations[contracts$obligations < 0]),
+  net_obligations_usd = net,
+  top10_net_obligations_usd = sum(top10$obligations),
+  top10_share_of_net = sum(top10$obligations) / net
+)
+# Save the tables used in the report and presentation.
+dir.create("results", showWarnings = FALSE)
+write_csv(summary, "results/summary.csv")
+write_csv(budget, "results/budget_lines.csv")
+write_csv(contracts, "results/recipient_net_obligations.csv")
+
+# Short chart labels, matched on the full line text from the source document.
+budget_labels <- c(
+  "Advancement of artificial intelligence ecosystem" = "AI ecosystem",
+  "Artificial intelligence for one-way attack unmanned aerial systems and naval systems" =
+    "AI for one-way attack drones and naval systems",
+  "Attritable autonomous military capabilities" = "Autonomous military capabilities",
+  "Cyber Command artificial intelligence lines of effort" = "Cyber Command AI",
+  "Long-endurance unmanned aerial systems for surveillance" = "Long-endurance unmanned aircraft"
+)
+stopifnot(setequal(names(budget_labels), selected$line_item))
+selected <- selected |> mutate(label = unname(budget_labels[line_item]))
+
+# Use the same chart formatting throughout the report.
+plot_style <- theme_minimal(base_size = 16) +
+  theme(panel.grid.major.y = element_blank(), panel.grid.minor = element_blank(),
+        plot.title = element_text(face = "bold"), plot.margin = margin(15, 28, 14, 15))
+# Compare the five selected lines and distinguish the unmanned-only line.
+budget_chart <- ggplot(selected, aes(amount_millions, reorder(label, amount_millions),
+                                     fill = names_ai)) +
+  geom_col(width = .64) +
+  geom_text(aes(label = paste0("$", amount_millions, "M")), hjust = -.15, size = 4.5) +
+  scale_fill_manual(values = c(`TRUE` = "#246483", `FALSE` = "#9DB4C4"),
+                    labels = c(`TRUE` = "AI or autonomy named", `FALSE` = "Unmanned named, AI not stated"),
+                    breaks = c(TRUE, FALSE), name = NULL) +
+  scale_x_continuous(limits = c(0, 580)) +
+  labs(x = "FY2026 requested mandatory funding (USD millions)", y = NULL) + plot_style +
+  theme(legend.position = "top", legend.justification = "left", legend.text = element_text(size = 12))
+
+# Group all 15 lines into selected and other funding to show the full denominator.
+section <- budget |> group_by(selected) |> summarise(amount_millions = sum(amount_millions), .groups = "drop") |>
+  mutate(group = if_else(selected, "Five selected lines", "Other Section 20005 lines"))
+section_chart <- ggplot(section, aes(amount_millions, reorder(group, amount_millions), fill = selected)) +
+  geom_col(width = .58, show.legend = FALSE) +
+  geom_text(aes(label = paste0("$", format(amount_millions, big.mark = ",", trim = TRUE), "M")),
+            hjust = -.14, size = 5) +
+  scale_fill_manual(values = c("#8797A7", "#246483")) +
+  scale_x_continuous(limits = c(0, 4100)) +
+  labs(x = "FY2026 requested mandatory funding (USD millions)", y = NULL) + plot_style
+
+# Shorten long recipient names for the chart without changing the source table.
+top10 <- top10 |>
+  mutate(chart_label = sub(" LIMITED LIABILITY COMPANY$", ", LLC", recipient_name))
+recipient_chart <- ggplot(top10, aes(obligations / 1e6, reorder(chart_label, obligations))) +
+  geom_col(fill = "#28785F", width = .67) +
+  geom_text(aes(label = sprintf("$%.1fM", obligations / 1e6)), hjust = -.12, size = 4) +
+  scale_x_continuous(limits = c(0, 59)) +
+  labs(x = "FY2025 net contract obligations\n(USD millions)", y = NULL) + plot_style +
+  theme(axis.text.y = element_text(size = 11), axis.title.x = element_text(size = 14))
+
+# Compare the top ten with everyone else using signed net obligations.
+shares <- tibble(group = c("Top 10 recipients", paste("Other", nrow(contracts) - 10, "recipients")),
+                 amount = c(sum(top10$obligations), net - sum(top10$obligations)) / 1e6)
+share_chart <- ggplot(shares, aes(amount, reorder(group, amount))) +
+  geom_col(fill = "#28785F", width = .56) +
+  geom_text(aes(label = sprintf("$%.1fM", amount)), hjust = -.14, size = 5) +
+  scale_x_continuous(limits = c(0, 220)) +
+  labs(x = "FY2025 net contract obligations (USD millions)", y = NULL) + plot_style
+
+# Export the four figures so they can also be used in the presentation.
+ggsave("results/budget_selected.png", budget_chart, width = 10, height = 4.45, dpi = 170, bg = "white")
+ggsave("results/budget_section.png", section_chart, width = 10, height = 4.45, dpi = 170, bg = "white")
+ggsave("results/contracts_top10.png", recipient_chart, width = 10, height = 4.45, dpi = 170, bg = "white")
+ggsave("results/contracts_distribution.png", share_chart, width = 10, height = 4.45, dpi = 170, bg = "white")
+```
+
+## Background: other countries, other federal spending, and the outlook
+
+My professor asked me to use SIPRI for background on total military spending. This section gives that context. None of these dollars are added to the Section 20005 or USAspending totals, because the years, sources, and definitions differ. SIPRI uses calendar years and a broad definition of military spending. CBO uses federal fiscal years, and its defense discretionary category is narrower.
+
+```{r}
+#| label: run-background
+#| results: hide
+# Run the background calculations separately from the main analysis.
+background <- new.env(parent = environment())
+sys.source("analyze_background.R", envir = background)
+bg <- background$bg
+# Format the background table for reading; the underlying values stay unchanged.
+top10_tbl <- background$top10 |>
+  transmute(Country = if_else(sipri_estimate, paste0(country, "*"), country),
+            `Spending 2025 (USD billions)` = round(usd_m_2025 / 1000, 1),
+            `Share of GDP` = sprintf("%.1f%%", 100 * share_gdp_2025),
+            `Share of government spending` = sprintf("%.1f%%", 100 * share_govt_2025),
+            `Per person (USD)` = formatC(round(usd_per_capita_2025), big.mark = ",", format = "d"))
+```
+
+**Where Section 20005 sits.** DoD requested $961.6 billion for FY2026: $848.3 billion discretionary and $113.3 billion mandatory. Section 20005 is `r sprintf("%.1f%%", 100 * bg$section20005_share_of_mandatory)` of the mandatory request and `r sprintf("%.1f%%", 100 * bg$section20005_share_of_dod_request)` of the DoD request.
+
+![](results/fy2026_request_nesting.png){fig-alt="The $961.6 billion DoD FY2026 request splits into $848.3 billion discretionary and $113.3 billion mandatory; Section 20005 is $4.893 billion of the mandatory request."}
+
+**Other countries.** In 2025 the U.S. spent `r sprintf("$%.0f billion", bg$us_usd_b_2025)`, more than the next `r bg$us_exceeds_next_n` countries combined (`r sprintf("$%.0f billion", bg$next_n_combined_usd_b)`). As a share of GDP it was `r sprintf("%.1f%%", 100 * bg$us_share_gdp_2025)`, which ranks `r bg$us_rank_share_gdp_top10`th among the ten largest spenders. Military spending was `r sprintf("%.1f%%", 100 * bg$us_share_govt_2025)` of U.S. government spending and about `r sprintf("$%s", formatC(round(bg$us_usd_per_capita_2025), big.mark = ",", format = "d"))` per person.
+
+```{r}
+knitr::kable(top10_tbl, caption = "Ten largest military spenders in 2025. * SIPRI estimate. Source: SIPRI, April 2026.")
+```
+
+![](results/bg_share_gdp_top10.png){fig-alt="Military spending as a share of GDP in 2025 for the ten largest spenders; the United States is 3.1 percent, above the 2.5 percent world average and below Russia, Saudi Arabia and Ukraine."}
+
+**Other federal spending.** In FY2025 defense discretionary outlays were $893 billion, `r sprintf("%.1f%%", 100 * bg$cbo_defense_share_of_outlays_fy2025)` of federal outlays. Net interest was `r sprintf("$%.0f billion", bg$cbo_interest_minus_defense_usd_b)` larger than defense, and major health care programs and Social Security were each roughly twice as large.
+
+![](results/bg_federal_outlays_fy2025.png){fig-alt="FY2025 federal outlays by category: health care $1,819 billion, Social Security $1,575 billion, nondefense discretionary $980 billion, net interest $970 billion, defense discretionary $893 billion, other mandatory $773 billion."}
+
+**Trend and expected spending.** SIPRI's U.S. series peaked at `r sprintf("%.1f%%", 100 * bg$us_share_gdp_peak_2000_2025)` of GDP in `r bg$us_peak_year` and was `r sprintf("%.1f%%", 100 * bg$us_share_gdp_2025)` in 2025. CBO's February 2026 baseline projects defense discretionary outlays at 2.8% of GDP in FY2026, falling to 2.4% in FY2036. The FY2026 request is budget authority; CBO's projection is outlays, so the two measure different things.
+
+![](results/bg_us_share_gdp_trend.png){fig-alt="U.S. military spending as a share of GDP from SIPRI, 2000 to 2025, peaking at 4.9 percent in 2010, with CBO defense discretionary outlays projected to fall from 2.9 percent in 2025 to 2.4 percent in 2036."}
+
+### Why is the U.S. total so large?
+
+Published analysts give different explanations, and I'm presenting both sides rather than taking one.
+
+Reasons often given for the size of the budget:
+
+- **Size of the economy.** The dollar total is the largest, but the share of GDP is lower than Russia's, Saudi Arabia's, or Ukraine's (SIPRI data above).
+- **Global commitments.** The U.S. keeps forces and logistics to meet commitments in several regions at once ([Heritage Foundation](https://www.heritage.org/defense/report/putting-defense-spending-context-simple-comparisons-are-inadequate); [Defense One](https://www.defenseone.com/ideas/2020/01/why-does-us-spend-so-much-defense/162657/)).
+- **Personnel costs.** Pay and benefits for an all-volunteer force are close to half of defense spending, while conscription lowers personnel costs in some other countries ([Econofact](https://econofact.org/u-s-defense-spending-in-historical-and-international-context)).
+- **Overseas basing.** About 750 overseas facilities cost about $55 billion in 2021, though basing some units at home could cost more ([Econofact](https://econofact.org/u-s-defense-spending-in-historical-and-international-context)).
+
+Critiques often raised:
+
+- **Scale compared with others.** U.S. spending exceeds the next six countries combined ([Peter G. Peterson Foundation](https://www.pgpf.org/article/the-united-states-spends-more-on-defense-than-the-next-6-countries-combined/); SIPRI data above).
+- **Accountability.** DoD failed its eighth consecutive financial audit for FY2025, with 26 material weaknesses ([DoD FY2025 Agency Financial Report](https://comptroller.war.gov/Portals/45/Documents/afr/fy2025/DoD_FY25_Agency_Financial_Report.pdf)), and GAO has listed DoD financial management as high risk since 1995 ([GAO-26-109115](https://files.gao.gov/assets/gao-26-109115.pdf)).
+- **Fiscal trade-offs.** In FY2025 net interest ($970 billion) was larger than defense discretionary outlays ($893 billion) (CBO data above).
+
+These arguments are context for the AI question. They are not results of my analysis.
+
+## FY2026 requested mandatory funding
+
+The five selected lines total **`r sprintf("$%.3f billion", summary$selected_request_usd_m / 1000)`**, or **`r sprintf("%.1f%%", 100 * summary$selected_share)`** of the Low-Cost Weapons section. The biggest selected line was Cyber Command AI at $500 million. The section share uses the $4.893 billion Section 20005 request as its denominator. Without the unmanned aircraft line, the four lines that name AI or autonomy total **`r sprintf("$%.3f billion", summary$ai_autonomy_only_usd_m / 1000)`**, or **`r sprintf("%.1f%%", 100 * summary$ai_autonomy_only_share)`** of the section.
+
+![](results/budget_selected.png){fig-alt="Five selected line items, ranging from $120 million to $500 million. Four name AI or autonomy; the $120 million unmanned aircraft line does not state AI."}
+
+![](results/budget_section.png){fig-alt="Five selected lines total $1.374 billion. Other lines in Section 20005 total $3.519 billion."}
+
+### Technique I added: testing the selection rule
+
+One challenge was deciding how to handle the unmanned aircraft line. It names unmanned aircraft but does not explicitly name AI or autonomy. I used a **sensitivity analysis** to see how the result changes under two definitions. Including all five named lines gives **28.1%** of Section 20005. Using only the four lines that explicitly name AI or autonomy gives **25.6%**. The difference is about **2.5 percentage points**. Reporting both makes it clear how much the broader definition affects the result.
+
+## FY2025 net contract obligations
+
+The keyword search returned **`r summary$recipients` recipients** with **`r sprintf("$%.1f million", summary$net_obligations_usd / 1e6)`** in net obligations. The total includes `r summary$positive_recipients` positive, `r summary$zero_recipients` zero, and `r summary$negative_recipients` negative recipient totals. The negative totals add up to only `r sprintf("−$%.2f", abs(summary$negative_recipient_total_usd))`, so they barely change the net. The top ten account for `r sprintf("%.1f%%", 100 * summary$top10_share_of_net)` of net obligations across all returned recipients.
+
+![](results/contracts_top10.png){fig-alt="The ten largest recipients in the keyword results, led by ECS Federal and Two Six Labs."}
+
+![](results/contracts_distribution.png){fig-alt="Net obligations for the top ten recipients and the other 193 recipients are close to evenly split."}
+
+## Measuring recipient concentration
+
+The top-ten share tells me how much went to the largest recipients, but it does not tell me how uneven the entire distribution is. Based on Professor Gomez's feedback, I added the Gini coefficient and a Lorenz curve. I kept the original signed net totals. For the conventional Gini I used the 156 recipients with positive net obligations; 45 zero and two negative totals are reported separately. I also tested what happens when I include the zero totals.
+
+```{r}
+# Concentration among recipients with positive net obligations.
+# Keep signed totals for the original analysis. Negative adjustments are not
+# valid inputs to the conventional nonnegative Lorenz curve.
+x <- contracts$obligations
+stopifnot(all(is.finite(x)))
+positive <- sort(x[x > 0])
+nonnegative <- sort(x[x >= 0])
+gini <- function(v) {
+  v <- sort(v)
+  n <- length(v)
+  stopifnot(n > 0, all(v >= 0), sum(v) > 0)
+  2 * sum(seq_len(n) * v) / (n * sum(v)) - (n + 1) / n
+}
+# Cross-check the rank formula using the mean absolute pairwise difference.
+g <- gini(positive)
+stopifnot(abs(g - sum(abs(outer(positive, positive, "-"))) /
+  (2 * length(positive) * sum(positive))) < 1e-10)
+# Include zero-net recipients as a sensitivity check, not negative adjustments.
+g_zero <- gini(nonnegative)
+concentration <- data.frame(positive_recipients = length(positive),
+  zero_recipients = sum(x == 0), negative_recipients = sum(x < 0),
+  positive_total = sum(positive), signed_total = sum(x),
+  gini_positive = g, gini_including_zeros = g_zero,
+  median_positive = median(positive), iqr_positive = IQR(positive),
+  hhi_positive = sum((positive / sum(positive))^2))
+dir.create("results", showWarnings = FALSE)
+write.csv(concentration, "results/concentration.csv", row.names = FALSE)
+# Sort recipients from smallest to largest and accumulate their shares.
+lorenz <- data.frame(recipient_share = (0:length(positive))/length(positive),
+  obligation_share = c(0, cumsum(positive)/sum(positive)))
+# Check the Gini against the area under the Lorenz curve as well.
+# The trapezoids cover the entire cumulative distribution.
+area <- sum(diff(lorenz$recipient_share) *
+  (head(lorenz$obligation_share, -1) + tail(lorenz$obligation_share, -1)) / 2)
+stopifnot(abs(g - (1 - 2 * area)) < 1e-10)
+# Test simple cases where I already know the answer.
+stopifnot(abs(gini(c(1, 1, 1))) < 1e-10,
+          abs(gini(c(0, 0, 3)) - 2/3) < 1e-10)
+write.csv(lorenz, "results/lorenz.csv", row.names = FALSE)
+plot_lorenz <- ggplot(lorenz, aes(recipient_share, obligation_share)) +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+  geom_line(linewidth = 1.1) + coord_equal() +
+  labs(title = "Concentration of positive net obligations",
+       subtitle = sprintf("FY2025 keyword results | Gini = %.3f | n = %d", g, length(positive)),
+       x = "Cumulative share of recipients", y = "Cumulative share of obligations") +
+  theme_minimal()
+ggsave("results/lorenz.png", plot_lorenz, width = 7, height = 5, dpi = 160)
+knitr::kable(concentration, digits = 4)
+print(plot_lorenz)
+```
+
+The Gini coefficient is `r sprintf("%.3f", g)` for positive-net recipients and `r sprintf("%.3f", g_zero)` when zero-net recipients are included. The curve bends away from the equality line, showing that obligations are unevenly distributed across the returned recipients. This supports the top-ten finding using the full positive distribution rather than only the largest ten. It does not establish market power, unfairness, or concentration across all DoD contracts. The HHI is reported as a descriptive share-based measure, not an antitrust finding. I am measuring the returned recipient totals, not estimating inequality for a random sample of all defense contracts. Including zero totals changes the population being measured, so the two Gini values answer slightly different questions.
+
+## What two award descriptions say
+
+I checked two public FY2025 awards to see what work was described. ECS Federal's award covers AI and machine-learning models. Leisnoi's award covers data, analytics, and AI support. Neither description identifies a device platform. These two examples illustrate scope and are separate from the recipient totals.
+
+```{r}
+# Read the two award examples for context, not as additional spending records.
+examples <- read_csv("data/fy2025_award_description_examples.csv", show_col_types = FALSE)
+knitr::kable(examples[c("award_id", "recipient", "technology_category", "platform")])
+```
+
+Sources: [ECS Federal, W911QX25C0002](https://www.usaspending.gov/award/CONT_AWD_W911QX25C0002_9700_-NONE-_-NONE-/) and [Leisnoi, HQ003425CE092](https://www.war.gov/News/Contracts/Contract/Article/4299985/contracts-for-sep-10-2025/).
+
+The separate transaction script is included for a future USAspending prime-contract CSV export. I tested it with synthetic fixtures in `tests/` (made-up rows, not USAspending data). The figures above use the saved recipient snapshot.
+
+## Limits
+
+The contract search can miss work described with different terms, and an award description can cover multiple activities. Keyword matches can also include awards where AI is a small part of the description; one returned recipient, for example, is a construction company. The budget source is one section of the FY2026 mandatory request. These two fiscal years, source populations, and measures answer different parts of the question. The SIPRI and CBO background uses other definitions again, so it is shown separately and never combined with the project totals. I did not combine their dollars or use them to estimate a trend or a department-wide AI total. This report reproduces the saved recipient snapshot. It does not independently reconstruct individual transactions from a raw export.
+
+## Conclusion and future research
+
+What surprised me most was how the contract obligations were distributed. The search returned 203 recipients, and the top ten accounted for $177.9 million, or about 50.0% of the $356.1 million in net obligations. At the same time, the other 193 recipients accounted for the remaining net amount, although 45 recipients had zero net obligations and two had negative totals. On the budget side, five named lines accounted for 28.1% of Section 20005, or 25.6% under the narrower AI/autonomy rule. The positive-net Gini of `r sprintf("%.3f", g)` adds evidence of inequality across the recipient distribution. These results show both concentration and a range of recipients in the selected records, not the total amount spent on AI across DoD.
+
+I believe this research can help taxpayers understand where public funding is allocated, policymakers examine recipient concentration, and researchers build on a documented approach. It does not establish whether the funding was used efficiently or whether a technology was deployed.
+
+To find out whether this concentration is unusual, I would compare the keyword results with broader DoD contract obligations using the same fiscal year and recipient definitions. I have not made that comparison here. If I were to expand this research, I would also focus on computer technology in defense, including cybersecurity, cloud computing, and advanced computing systems. I would look for consistent definitions and comparable records across multiple years before comparing investments.
+
+## References
+
+- Congressional Budget Office. (2026). [*The Budget and Economic Outlook: 2026 to 2036*](https://www.cbo.gov/publication/61882).
+- Defense One. (2020). [Why Does the U.S. Spend So Much on Defense?](https://www.defenseone.com/ideas/2020/01/why-does-us-spend-so-much-defense/162657/)
+- Econofact. (2024). [U.S. Defense Spending in Historical and International Context](https://econofact.org/u-s-defense-spending-in-historical-and-international-context).
+- Peter G. Peterson Foundation. (n.d.). [The United States Spends More on Defense Than the Next Six Countries Combined](https://www.pgpf.org/article/the-united-states-spends-more-on-defense-than-the-next-6-countries-combined/).
+- SIPRI. (2026). [Military Expenditure Database](https://www.sipri.org/databases/milex) and [Trends in World Military Expenditure, 2025](https://www.sipri.org/sites/default/files/2026-04/2604_milex_2025.pdf).
+- The Heritage Foundation. (2015). [Putting Defense Spending in Context](https://www.heritage.org/defense/report/putting-defense-spending-context-simple-comparisons-are-inadequate).
+- U.S. Department of Defense. (2025). [FY2025 Agency Financial Report](https://comptroller.war.gov/Portals/45/Documents/afr/fy2025/DoD_FY25_Agency_Financial_Report.pdf).
+- U.S. Department of Defense. (2025). [Leisnoi award HQ003425CE092](https://www.war.gov/News/Contracts/Contract/Article/4299985/contracts-for-sep-10-2025/).
+- U.S. Department of Defense. (2026). [FY2026 Budget Request](https://comptroller.defense.gov/Portals/45/Documents/defbudget/FY2026/FY2026_Budget_Request.pdf) and [FY2026 Mandatory Funding Overview](https://comptroller.defense.gov/Portals/45/Documents/defbudget/FY2026/DoD_FY2026_Mandatory_Funding_Overview.pdf#page=12).
+- U.S. Government Accountability Office. (2026). [GAO-26-109115](https://files.gao.gov/assets/gao-26-109115.pdf).
+- USAspending.gov. (n.d.). [Analyst’s Guide](https://www.usaspending.gov/federal-spending-guide), [Custom Award Data](https://www.usaspending.gov/download_center/custom_award_data), and [API documentation](https://github.com/fedspendingtransparency/usaspending-api/blob/master/usaspending_api/api_contracts/contracts/v2/search/spending_by_category/recipient.md).
+- USAspending.gov. (2025). [ECS Federal award W911QX25C0002](https://www.usaspending.gov/award/CONT_AWD_W911QX25C0002_9700_-NONE-_-NONE-/).
+- Wickham, H., Çetinkaya-Rundel, M., and Grolemund, G. (2023). [*R for Data Science*](https://r4ds.hadley.nz/).
+- Wickham, H., Navarro, D., and Pedersen, T. L. (n.d.). [*ggplot2: Elegant Graphics for Data Analysis*](https://ggplot2-book.org/).
+- [R Graph Gallery](https://r-graph-gallery.com/), [R CHARTS](https://r-charts.com/), and [W3Schools R Tutorial](https://www.w3schools.com/R/default.asp).
+
+## AI assistance
+
+I used ChatGPT to help organize the report, revise the R code and charts, and document the code so I could follow the steps and explain the results. I checked the calculations and sources against the saved project files.
+
