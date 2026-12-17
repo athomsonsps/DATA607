@@ -1,0 +1,39 @@
+---
+title: "NYC Camera Tickets, Payments, and Crash"
+subtitle: "DATA 607 Data Science in Context Proposal"
+author: "Andre Thomson"
+format:
+  html:
+    toc: true
+    embed-resources: true
+---
+
+## Why I picked this topic
+
+A camera ticket tells me what the city charged. I wanted to see how much the city actually collected and what the crash data says about safety. I will start with one ticket from NYC Open Data so I can explain the fine, the payment, and the balance before I show the citywide numbers.
+
+## Research questions
+
+1. How much did NYC report collecting on school-zone speed-camera and red-light-camera tickets issued in FY 2026?
+2. How did reported crashes, injuries, and camera notices change from 2016 to 2025? Did Citi Bike rides and camera notices move together from one year to the next?
+3. What changed at intersections with red-light cameras, and what does a separate NYC study estimate about the effect of speed cameras?
+
+## Data and approach
+
+| What I will check | Where the data comes from |
+|---|---|
+| Use one record from a saved API response to explain the ticket fields. Compare base fines issued with payments reported for the two FY 2026 ticket categories. | [NYC Open Data camera violations](https://data.cityofnewyork.us/d/nc67-uf89) and [NYC Department of Finance FY 2026 report](https://www.nyc.gov/assets/finance/downloads/pdf/26pdf/2026-local-law-6-report.pdf#page=27) |
+| Check annual crash and injury counts against the saved NYPD response. Match those counts, camera notices, protected bike-lane miles added, and Citi Bike rides by calendar year. | [NYPD crash records](https://data.cityofnewyork.us/d/h9gi-nx95), NYC DOT’s [speed-camera](https://www.nyc.gov/html/dot/downloads/pdf/speed-camera-report-addendum.pdf#page=7) and [red-light-camera](https://www.nyc.gov/html/dot/downloads/pdf/nyc-red-light-camera-program-addendum.pdf#page=7) reports, [Vision Zero](https://www.nyc.gov/assets/visionzero/downloads/pdf/Vision-Zero-Reimagined-2026.pdf#page=61), and the [NYC Streets Plan](https://www.nyc.gov/html/dot/downloads/pdf/nyc-streets-plan-update.pdf#page=7) |
+| Review injury crashes before and after red-light-camera installation. Read the speed-camera study for its comparison of newly activated sites with sites that received cameras later. | [NYC DOT red-light crash tables](https://www.nyc.gov/html/dot/downloads/pdf/nyc-red-light-camera-program-addendum.pdf#page=3) and [NYC speed-camera study](https://pmc.ncbi.nlm.nih.gov/articles/PMC12718322/) |
+
+I will use Spearman rank correlation to compare the annual totals and then the changes from one year to the next. This gives me two ways to check whether the measures move together. I will run the second comparison again without the changes into and out of 2020, when NYPD changed how it handled crashes involving only property damage. [NYPD reporting change](https://www.nyc.gov/site/nypd/news/p0403b/nypd-expanding-successful-non-injury-collision-pilot-save-nypd-resources)
+
+Ten citywide observations can show an association. I would need camera activation dates, street redesign dates, and traffic volumes for comparable streets to estimate the effects of each change.
+
+## Deliverables
+
+In the presentation, I will show how one record from the API connects to the citywide payment question. Then I will walk through one correlation result and explain what the crash studies found. I will aim for five minutes and rehearse within the course’s four- to seven-minute window. I will share the slides, code, and supporting files in Blackboard at least two days before the presentation. The version with speaker notes is for recording.
+
+## AI assistance
+
+I used ChatGPT to help revise the writing and organize the sources.

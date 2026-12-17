@@ -1,0 +1,225 @@
+---
+title: "NYC Camera Tickets, Payments, and Crash Evidence"
+subtitle: "DATA 607 Data Science in Context Code Base"
+author: "Andre Thomson"
+jupyter: python3
+format:
+  html:
+    toc: true
+    embed-resources: true
+    code-fold: true
+    code-summary: "Show the code"
+---
+
+## What I’m checking
+
+I started with one camera ticket because the API fields can be easy to mix up. Then I checked what NYC reported collecting and looked at what changed in the crash and enforcement records. The sections below follow the same order as the presentation.
+
+## Run the analysis
+
+Keep this QMD next to the `data/` folder and `street_design_correlations.py`. From that folder, run:
+
+```sh
+quarto render NYC_Camera_Tickets_Codebase.qmd
+```
+
+Use Quarto and a Python 3.10 or later Jupyter kernel with `ipykernel` installed. The analysis uses Python’s standard library and the saved evidence. The optional [API replay script](camera_ticket_api.py) is separate. If a check fails, use the [source inventory](DATA_SOURCE_AND_VERIFICATION.md) to trace the table or API response before using the result.
+
+| Slides | QMD cell | What I check |
+|---|---|---|
+| 2–3 | `check-api-sample` | The six saved API records and the ticket shown on screen. |
+| 4 | `check-citywide-payments` | The components of the two reported payment totals. |
+| 5 | `verify-annual-panel` | The ten calendar years, the NYPD aggregates, and the camera-notice series. |
+| 6 | `compare-spearman-correlations` | All 27 coefficients, including the three shown on the slide. |
+| 7–8 | `check-safety-evidence` | The red-light injury-crash counts and the scope of the published speed-camera estimates. |
+
+## 1. Start with a ticket
+
+I saved the NYC Open Data API response so I could show the same ticket during the recording. The request asked for up to six school-zone speed or red-light tickets issued on June 15, 2026, with a payment greater than zero. The six rows returned were all red-light tickets. This is a small demo sample. I use the Department of Finance report for citywide totals.
+
+**Inputs.** The JSON snapshot holds the observed API response. The CSV holds its tabular copy. The `records()` helper reads a named CSV into a list of dictionaries.
+
+**Check and output.** I check that the six JSON records match the CSV row for row. Then I print the first ticket’s fine, payment, and balance. The issue date tells me when the ticket was written. A payment date would be a separate field.
+
+```{python}
+#| label: check-api-sample
+import csv
+import json
+from pathlib import Path
+
+DATA = Path("data")
+
+def records(filename):
+    """Read a packaged CSV as rows keyed by column name."""
+    with (DATA / filename).open(encoding="utf-8", newline="") as stream:
+        return list(csv.DictReader(stream))
+
+snapshot = DATA / "camera_ticket_api_snapshot.json"
+with snapshot.open(encoding="utf-8") as stream:
+    sample = json.load(stream)
+assert len(sample) == 6 and sample == records("camera_ticket_api_sample.csv")
+for field in ("fine_amount", "payment_amount", "amount_due"):
+    print(f"{field}: ${sample[0][field]}")
+```
+
+## 2. Check the citywide payment total
+
+The Department of Finance reports payments on tickets issued in fiscal year 2026, including base fines paid, penalties, and interest. Program costs would be needed to calculate net revenue.
+
+**Input.** The evidence CSV contains the FY 2026 rows for violation codes 36 and 07 from the DOF report. The fiscal-year grouping follows when the tickets were issued. The report gives payments observed for those tickets through September 6, 2026.
+
+**Check and output.** For each code, I check that paid base fines, penalties, and interest add to the reported payments. I print both payment amounts and their sum. Slide 4 compares those payments with the base fines issued. Payments can include penalties and interest, so the two bars describe different amounts.
+
+```{python}
+#| label: check-citywide-payments
+payments = records("nyc_camera_fy2026_evidence.csv")
+assert len(payments) == 2 and {row["violation_code"] for row in payments} == {"36", "07"}
+assert {row["fiscal_year"] for row in payments} == {"2026"}
+for row in payments:
+    total = int(row["payments_collected_usd"])
+    components = ("base_fines_paid_usd", "penalties_paid_usd", "interest_paid_usd")
+    assert total == sum(int(row[key]) for key in components)
+    print(f'{row["program"]}: ${total:,}')
+combined = sum(int(row["payments_collected_usd"]) for row in payments)
+print(f"Combined payments: ${combined:,}")
+```
+
+## 3. Compare ten full calendar years
+
+I line up the NYPD crash and injury counts with the two DOT notice series by calendar year. NYPD changed how it handled crashes involving only property damage in 2020. That change affects what the crash totals capture, so I also show the count of people injured.
+
+**Inputs.** The annual panel pairs NYC DOT’s camera notices with the NYPD crash and injury aggregates by calendar year. The saved NYPD JSON provides the source counts for the crash and injury columns.
+
+**Check and output.** I require ten rows in chronological order and compare the year, crash count, and injuries in each row against the saved source. I also match the crash, injury, and notice columns to the ten-year source extract. The code prints the 2016 and 2025 endpoints and the percent change for each measure.
+
+```{python}
+#| label: verify-annual-panel
+panel = records("nyc_annual_street_design_camera_panel_2016_2025.csv")
+years = [int(row["calendar_year"]) for row in panel]
+assert years == list(range(2016, 2026))
+with (DATA / "nyc_crash_api_aggregate_snapshot.json").open(encoding="utf-8") as stream:
+    crash_api = json.load(stream)
+for raw, joined in zip(crash_api, panel, strict=True):
+    assert raw["year"] == joined["calendar_year"]
+    assert raw["reported_crashes"] == joined["nypd_reported_crashes"]
+    assert raw["people_injured"] == joined["people_injured"]
+
+series = {
+    "nypd_reported_crashes": "Police-reported crashes",
+    "people_injured": "People injured",
+    "speed_notices_issued": "Speed-camera notices",
+    "red_light_notices_issued": "Red-light-camera notices",
+}
+trend = records("nyc_crashes_and_camera_notices_2016_2025.csv")
+for extract, joined in zip(trend, panel, strict=True):
+    assert extract["calendar_year"] == joined["calendar_year"]
+    assert all(extract[field] == joined[field] for field in series)
+    rate_field = "speed_reported_daily_notices_per_camera"
+    assert extract[rate_field] == joined[rate_field]
+
+for field, label in series.items():
+    before, after = int(panel[0][field]), int(panel[-1][field])
+    print(f"{label}: {before:,} to {after:,} ({100 * (after / before - 1):+.1f}%)")
+```
+
+## 4. See whether the pattern holds from one year to the next
+
+Two measures can both rise over a decade even if they rarely move together from one year to the next. I use Spearman correlation because it compares the order of the values. The helper averages ranks for ties. I first compare ten annual levels, then nine adjacent-year changes. Finally, I remove the 2019–2020 and 2020–2021 changes and repeat the calculation on seven pairs.
+
+The full check covers three predictors and three outcomes. Protected bike-lane mileage measures miles added that year. Citi Bike rides are in millions. I check the results against the saved CSV to six decimal places, then print the three coefficients for the slide and compare total notices with DOT’s average daily notices per camera.
+
+```{python}
+#| label: compare-spearman-correlations
+from itertools import product
+from math import isclose
+from street_design_correlations import differences, spearman
+
+predictors = (
+    "protected_lane_miles_installed", "citi_bike_rides_millions", "speed_active_cameras",
+)
+outcomes = (
+    "people_injured", "speed_notices_issued", "speed_reported_daily_notices_per_camera",
+)
+result_fields = (
+    "rho_levels_n10", "rho_annual_changes_n9", "rho_annual_changes_excluding_2020_n7",
+)
+pairs = set(product(predictors, outcomes))
+stored = records("street_design_spearman_results.csv")
+assert len(stored) == len(pairs)
+assert {(row["predictor"], row["outcome"]) for row in stored} == pairs
+
+keep = [i for i, year in enumerate(years[1:]) if year not in (2020, 2021)]
+assert len(keep) == 7
+
+def compare_pair(x, y):
+    "Compare levels, changes, and changes after removing both 2020 pairs."
+    x_change, y_change = differences(x), differences(y)
+    return (
+        spearman(x, y),
+        spearman(x_change, y_change),
+        spearman([x_change[i] for i in keep], [y_change[i] for i in keep]),
+    )
+
+slide_pair = ("citi_bike_rides_millions", "speed_notices_issued")
+for row in stored:
+    predictor, outcome = row["predictor"], row["outcome"]
+    x = [float(item[predictor]) for item in panel]
+    y = [float(item[outcome]) for item in panel]
+    result = compare_pair(x, y)
+    for value, field in zip(result, result_fields, strict=True):
+        assert isclose(value, float(row[field]), rel_tol=0, abs_tol=0.00000051)
+    if (predictor, outcome) == slide_pair:
+        sensitivity = result[2]
+
+# These two lines are on slide 6.
+rides = [float(row["citi_bike_rides_millions"]) for row in panel]
+notices = [float(row["speed_notices_issued"]) for row in panel]
+ride_change, notice_change = differences(rides), differences(notices)
+rho_levels = spearman(rides, notices)
+rho_changes = spearman(ride_change, notice_change)
+
+print(f"Verified {len(stored) * len(result_fields)} coefficients.")
+print(f"Annual levels (n=10): {rho_levels:+.2f}")
+print(f"Year-to-year changes (n=9): {rho_changes:+.2f}")
+print(f"Exclude changes involving 2020 (n=7): {sensitivity:+.2f}")
+
+daily_per_camera = [float(row["speed_reported_daily_notices_per_camera"]) for row in panel]
+rho_per_camera = spearman(rides, daily_per_camera)
+print(f"Annual levels per camera per day (n=10): {rho_per_camera:+.2f}")
+```
+
+Citi Bike rides and speed-camera notices tended to be higher in the same years. The relationship was weaker and changed sign when I looked at year-to-year changes. The sensitivity check also changed the sign of the year-to-year estimate. Using DOT’s average daily notices per camera, the annual correlation was −0.92. With seven to ten citywide observations, I treat these as descriptive comparisons. Notices per camera still depend on enforcement hours and traffic exposure. An estimate of the effect of street changes would need local installation dates and measures of traffic exposure. Notice counts measure enforcement activity. The comparable calendar-year payment series covers only 2024 and 2025.
+
+## 5. Put the safety evidence in context
+
+The red-light tables compare 2025 crash counts with the annual average before installation at the same intersections. The separate speed-camera study used a difference-in-differences design. It compared changes near newly activated cameras with changes near sites that received cameras later.
+
+**Inputs.** The NYC DOT extract has the pre-installation annual averages and 2025 injury-crash counts. The study extract contains the published estimates, the 900-foot buffer diameter, and the follow-up window.
+
+**Check and output.** I calculate the percent reduction as 100 times one minus the 2025 count divided by the pre-installation average. I verify the rounded percentages against NYC DOT’s table. I then print the published speed-camera estimates and their follow-up window. The first comparison describes what changed at equipped intersections. The study supplies a comparison group.
+
+```{python}
+#| label: check-safety-evidence
+for row in records("nyc_dot_red_light_camera_injury_crashes_2025.csv"):
+    if row["area"] == "NYC":
+        before = int(row["baseline_annual_average_crashes"])
+        after = int(row["injury_crashes"])
+        pct_fewer = 100 * (1 - after / before)
+        assert round(pct_fewer) == int(row["dot_reported_percent_lower"])
+        print(f'{row["crash_type"]}: {before} to {after} ({pct_fewer:.0f}% lower)')
+for row in records("nyc_speed_camera_study_estimates.csv"):
+    months = row["follow_up_months"]
+    diameter = row["buffer_diameter_feet"]
+    print(f'{row["outcome"]}: {row["estimated_cumulative_reduction_percent"]}% estimated reduction '
+          f'over {months} months in {diameter}-foot-diameter buffers')
+```
+
+## Sources and assistance
+
+- [NYC Open Data camera violations](https://data.cityofnewyork.us/d/nc67-uf89)
+- [NYC DOF FY 2026 report, Table 4h](https://www.nyc.gov/assets/finance/downloads/pdf/26pdf/2026-local-law-6-report.pdf#page=27)
+- [NYPD crash dataset](https://data.cityofnewyork.us/d/h9gi-nx95) and its [2020 reporting change](https://www.nyc.gov/site/nypd/news/p0403b/nypd-expanding-successful-non-injury-collision-pilot-save-nypd-resources)
+- [NYC DOT speed-camera data](https://www.nyc.gov/html/dot/downloads/pdf/speed-camera-report-addendum.pdf#page=7), [red-light notice counts](https://www.nyc.gov/html/dot/downloads/pdf/nyc-red-light-camera-program-addendum.pdf#page=7), [right-angle injury crashes](https://www.nyc.gov/html/dot/downloads/pdf/nyc-red-light-camera-program-addendum.pdf#page=3), [rear-end injury crashes](https://www.nyc.gov/html/dot/downloads/pdf/nyc-red-light-camera-program-addendum.pdf#page=4), [protected-lane mileage](https://www.nyc.gov/assets/visionzero/downloads/pdf/Vision-Zero-Reimagined-2026.pdf#page=61), and [Citi Bike rides](https://www.nyc.gov/html/dot/downloads/pdf/nyc-streets-plan-update.pdf#page=7)
+- [Published NYC speed-camera study](https://pmc.ncbi.nlm.nih.gov/articles/PMC12718322/)
+
+I used ChatGPT to help organize the sources, document and check the code, and revise the presentation and speaker notes.
